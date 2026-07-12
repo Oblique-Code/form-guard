@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>form-guard — Vanilla JS Demo</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .card {
+      background: #1e293b;
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: 16px;
+      padding: 40px;
+      width: 100%;
+      max-width: 520px;
+      box-shadow: 0 24px 64px rgba(0,0,0,0.4);
+    }
+
+    .logo {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 28px;
+    }
+
+    .logo-icon {
+      width: 36px; height: 36px;
+      background: linear-gradient(135deg, #6366f1, #8b5cf6);
+      border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px;
+    }
+
+    .logo-text { font-size: 18px; font-weight: 700; color: #f8fafc; }
+    .logo-sub  { font-size: 12px; color: #64748b; margin-top: 1px; }
+
+    h1 { font-size: 22px; font-weight: 700; color: #f8fafc; margin-bottom: 6px; }
+    p  { font-size: 14px; color: #94a3b8; margin-bottom: 28px; line-height: 1.6; }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: #0f172a;
+      border: 1px solid rgba(255,255,255,0.06);
+      margin-bottom: 24px;
+      font-size: 13px;
+      font-weight: 500;
+      transition: border-color 0.2s;
+    }
+
+    .status-bar.dirty { border-color: #f59e0b; }
+
+    .status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #22c55e;
+      flex-shrink: 0;
+      transition: background 0.2s;
+    }
+
+    .status-bar.dirty .status-dot { background: #f59e0b; animation: pulse 1.5s infinite; }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.4; }
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 500;
+      color: #94a3b8;
+      margin-bottom: 6px;
+    }
+
+    input, textarea, select {
+      width: 100%;
+      padding: 10px 12px;
+      background: #0f172a;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 8px;
+      color: #f1f5f9;
+      font-size: 14px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s;
+      margin-bottom: 16px;
+    }
+
+    input:focus, textarea:focus, select:focus {
+      border-color: #6366f1;
+      box-shadow: 0 0 0 3px rgba(99,102,241,0.2);
+    }
+
+    select option { background: #1e293b; }
+    textarea { resize: vertical; min-height: 90px; }
+
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+    .checkbox-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .checkbox-group input[type="checkbox"] {
+      width: auto;
+      margin: 0;
+      accent-color: #6366f1;
+    }
+
+    .checkbox-group label { margin: 0; color: #e2e8f0; font-size: 14px; }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    button {
+      flex: 1;
+      padding: 11px 18px;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 500;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.1s;
+    }
+
+    button:active { transform: scale(0.97); }
+
+    .btn-save {
+      background: linear-gradient(135deg, #6366f1, #8b5cf6);
+      color: #fff;
+    }
+
+    .btn-save:hover { filter: brightness(1.1); }
+
+    .btn-reset {
+      background: rgba(255,255,255,0.05);
+      color: #94a3b8;
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+
+    .btn-reset:hover { background: rgba(255,255,255,0.1); }
+
+    .nav-links {
+      display: flex;
+      gap: 12px;
+      margin-top: 24px;
+      padding-top: 20px;
+      border-top: 1px solid rgba(255,255,255,0.06);
+      font-size: 13px;
+    }
+
+    .nav-links a {
+      color: #6366f1;
+      text-decoration: none;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid rgba(99,102,241,0.3);
+      transition: background 0.15s;
+    }
+
+    .nav-links a:hover { background: rgba(99,102,241,0.1); }
+
+    .ignored-note {
+      font-size: 12px;
+      color: #475569;
+      margin-top: -12px;
+      margin-bottom: 16px;
+    }
+  </style>
+</head>
+<body>
+
+<div class="card">
+  <div class="logo">
+    <div class="logo-icon">🛡️</div>
+    <div>
+      <div class="logo-text">form-guard</div>
+      <div class="logo-sub">@oblique-code/form-guard demo</div>
+    </div>
+  </div>
+
+  <h1>Profile Settings</h1>
+  <p>Edit any field below, then try to navigate away or close this tab — form-guard will intercept and ask you to confirm.</p>
+
+  <div class="status-bar" id="status-bar">
+    <span class="status-dot"></span>
+    <span id="status-text">No unsaved changes</span>
+  </div>
+
+  <form id="profile-form" novalidate>
+    <div class="row">
+      <div>
+        <label for="first-name">First Name</label>
+        <input type="text" id="first-name" name="firstName" value="Jane" />
+      </div>
+      <div>
+        <label for="last-name">Last Name</label>
+        <input type="text" id="last-name" name="lastName" value="Doe" />
+      </div>
+    </div>
+
+    <label for="email">Email</label>
+    <input type="email" id="email" name="email" value="jane@example.com" />
+
+    <label for="role">Role</label>
+    <select id="role" name="role">
+      <option value="viewer">Viewer</option>
+      <option value="editor" selected>Editor</option>
+      <option value="admin">Admin</option>
+    </select>
+
+    <label for="bio">Bio</label>
+    <textarea id="bio" name="bio">Product designer. Coffee addict.</textarea>
+
+    <div class="checkbox-group">
+      <input type="checkbox" id="newsletter" name="newsletter" checked />
+      <label for="newsletter">Subscribe to newsletter</label>
+    </div>
+
+    <!-- This field is ignored by form-guard -->
+    <label for="search-filter">Search Filter (ignored)</label>
+    <input
+      type="text"
+      id="search-filter"
+      name="searchFilter"
+      placeholder="Type to search..."
+      data-form-guard-ignore
+    />
+    <p class="ignored-note">↑ This field has <code>data-form-guard-ignore</code> — changes here won't trigger dirty state.</p>
+
+    <div class="actions">
+      <button type="submit" class="btn-save" id="btn-save">Save Changes</button>
+      <button type="button" class="btn-reset" id="btn-reset">Reset</button>
+    </div>
+  </form>
+
+  <div class="nav-links">
+    <a href="/other-page" id="nav-internal">Internal Link</a>
+    <a href="https://github.com" id="nav-external" target="_blank">External (no guard)</a>
+  </div>
+</div>
+
+<!--
+  CDN usage — replace with your actual CDN URL after publishing:
+  https://cdn.jsdelivr.net/npm/@oblique-code/form-guard/dist/index.iife.js
+-->
+<script src="../dist/index.iife.js"></script>
+<script>
+  const { createFormGuard } = FormGuard; // IIFE exposes window.FormGuard
+
+  const guard = createFormGuard('#profile-form', {
+    modal: true,
+    modalOptions: {
+      title:       'Leave without saving?',
+      description: 'Your profile changes will be lost.',
+      confirmText: 'Leave anyway',
+      cancelText:  'Keep editing',
+    },
+    onDirty() {
+      document.getElementById('status-bar').classList.add('dirty');
+      document.getElementById('status-text').textContent = 'You have unsaved changes';
+    },
+    onClean() {
+      document.getElementById('status-bar').classList.remove('dirty');
+      document.getElementById('status-text').textContent = 'No unsaved changes';
+    },
+  });
+
+  // Submit = save → reset the guard
+  document.getElementById('profile-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    // Simulate save…
+    guard.reset();
+    alert('Saved!');
+  });
+
+  // Manual reset button
+  document.getElementById('btn-reset').addEventListener('click', () => {
+    guard.reset();
+  });
+</script>
+</body>
+</html>

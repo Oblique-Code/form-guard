@@ -1,0 +1,80 @@
+{
+  "name": "@oblique-code/form-guard",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Protect users from losing unsaved form data. Lightweight, zero-dependency, framework-agnostic.",
+  "keywords": [
+    "form",
+    "guard",
+    "unsaved",
+    "changes",
+    "protection",
+    "navigation",
+    "spa",
+    "react",
+    "vue",
+    "next",
+    "laravel",
+    "wordpress"
+  ],
+  "author": "oblique-code",
+  "license": "MIT",
+  "main": "dist/index.cjs",
+  "module": "dist/index.esm.js",
+  "browser": "dist/index.iife.js",
+  "types": "types/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./dist/index.esm.js",
+      "require": "./dist/index.cjs"
+    },
+    "./react": {
+      "types": "./types/react.d.ts",
+      "import": "./dist/react.esm.js",
+      "require": "./dist/react.cjs"
+    },
+    "./vue": {
+      "types": "./types/vue.d.ts",
+      "import": "./dist/vue.esm.js",
+      "require": "./dist/vue.cjs"
+    },
+    "./src/styles.css": "./src/styles.css"
+  },
+  "files": [
+    "dist",
+    "types",
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "rollup -c",
+    "dev": "rollup -c --watch",
+    "size": "gzip-size dist/index.esm.js"
+  },
+  "devDependencies": {
+    "@rollup/plugin-terser": "^0.4.4",
+    "rollup": "^4.0.0"
+  },
+  "peerDependencies": {
+    "react": ">=16.8.0",
+    "vue": ">=3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/oblique-code/form-guard"
+  },
+  "bugs": {
+    "url": "https://github.com/oblique-code/form-guard/issues"
+  },
+  "homepage": "https://github.com/oblique-code/form-guard#readme"
+}

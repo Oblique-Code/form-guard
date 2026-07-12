@@ -1,0 +1,195 @@
+/*! @oblique-code/form-guard | MIT License */
+
+/* ─── Design Tokens ─────────────────────────────────────────────────────── */
+:root {
+  --fg-overlay-bg: rgba(0, 0, 0, 0.45);
+  --fg-dialog-bg: #ffffff;
+  --fg-dialog-border: rgba(0, 0, 0, 0.06);
+  --fg-dialog-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.04),
+    0 8px 24px rgba(0, 0, 0, 0.08),
+    0 24px 64px rgba(0, 0, 0, 0.12);
+  --fg-title-color: #111827;
+  --fg-description-color: #6b7280;
+  --fg-border-radius: 14px;
+  --fg-btn-radius: 8px;
+  --fg-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  /* Cancel button */
+  --fg-cancel-bg: #f3f4f6;
+  --fg-cancel-color: #374151;
+  --fg-cancel-hover-bg: #e5e7eb;
+  /* Confirm (destructive) button */
+  --fg-confirm-bg: #ef4444;
+  --fg-confirm-color: #ffffff;
+  --fg-confirm-hover-bg: #dc2626;
+  /* Focus ring */
+  --fg-focus-ring: 0 0 0 3px rgba(99, 102, 241, 0.45);
+  /* Transition */
+  --fg-duration: 220ms;
+  --fg-easing: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ─── Dark Mode ──────────────────────────────────────────────────────────── */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg-overlay-bg: rgba(0, 0, 0, 0.65);
+    --fg-dialog-bg: #1c1f26;
+    --fg-dialog-border: rgba(255, 255, 255, 0.08);
+    --fg-dialog-shadow:
+      0 2px 4px rgba(0, 0, 0, 0.2),
+      0 8px 24px rgba(0, 0, 0, 0.3),
+      0 24px 64px rgba(0, 0, 0, 0.5);
+    --fg-title-color: #f9fafb;
+    --fg-description-color: #9ca3af;
+    --fg-cancel-bg: #2d3240;
+    --fg-cancel-color: #e5e7eb;
+    --fg-cancel-hover-bg: #374151;
+  }
+}
+
+/* ─── Wrapper / Backdrop ─────────────────────────────────────────────────── */
+.fg-modal-wrapper {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647; /* max z-index */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--fg-duration) ease,
+    visibility var(--fg-duration) ease;
+}
+
+.fg-modal-wrapper.fg-visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* ─── Overlay ────────────────────────────────────────────────────────────── */
+.fg-overlay {
+  position: absolute;
+  inset: 0;
+  background: var(--fg-overlay-bg);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+/* ─── Dialog ─────────────────────────────────────────────────────────────── */
+.fg-dialog {
+  position: relative;
+  background: var(--fg-dialog-bg);
+  border: 1px solid var(--fg-dialog-border);
+  border-radius: var(--fg-border-radius);
+  box-shadow: var(--fg-dialog-shadow);
+  padding: 28px 28px 24px;
+  width: 100%;
+  max-width: 420px;
+  font-family: var(--fg-font);
+  transform: translateY(16px) scale(0.96);
+  transition: transform var(--fg-duration) var(--fg-easing);
+  outline: none;
+}
+
+.fg-modal-wrapper.fg-visible .fg-dialog {
+  transform: translateY(0) scale(1);
+}
+
+/* ─── Icon ───────────────────────────────────────────────────────────────── */
+.fg-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.1);
+  margin-bottom: 16px;
+}
+
+.fg-icon svg {
+  width: 22px;
+  height: 22px;
+  color: #ef4444;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ─── Title ──────────────────────────────────────────────────────────────── */
+.fg-title {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--fg-title-color);
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+/* ─── Description ────────────────────────────────────────────────────────── */
+.fg-description {
+  margin: 0 0 24px;
+  font-size: 14px;
+  color: var(--fg-description-color);
+  line-height: 1.65;
+}
+
+/* ─── Actions ────────────────────────────────────────────────────────────── */
+.fg-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+/* ─── Buttons ────────────────────────────────────────────────────────────── */
+.fg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 18px;
+  border: none;
+  border-radius: var(--fg-btn-radius);
+  font-size: 14px;
+  font-weight: 500;
+  font-family: var(--fg-font);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background var(--fg-duration) ease,
+    transform 0.1s ease,
+    box-shadow 0.15s ease;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  white-space: nowrap;
+}
+
+.fg-btn:focus-visible {
+  box-shadow: var(--fg-focus-ring);
+}
+
+.fg-btn:active {
+  transform: scale(0.96);
+}
+
+.fg-btn-cancel {
+  background: var(--fg-cancel-bg);
+  color: var(--fg-cancel-color);
+}
+
+.fg-btn-cancel:hover {
+  background: var(--fg-cancel-hover-bg);
+}
+
+.fg-btn-confirm {
+  background: var(--fg-confirm-bg);
+  color: var(--fg-confirm-color);
+}
+
+.fg-btn-confirm:hover {
+  background: var(--fg-confirm-hover-bg);
+}
