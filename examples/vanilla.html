@@ -44,7 +44,7 @@
     }
 
     .logo-text { font-size: 18px; font-weight: 700; color: #f8fafc; }
-    .logo-sub  { font-size: 12px; color: #64748b; margin-top: 1px; }
+    .logo-sub  { font-size: 12px; color: #94a3b8; margin-top: 1px; }
 
     h1 { font-size: 22px; font-weight: 700; color: #f8fafc; margin-bottom: 6px; }
     p  { font-size: 14px; color: #94a3b8; margin-bottom: 28px; line-height: 1.6; }
@@ -127,6 +127,28 @@
 
     .checkbox-group label { margin: 0; color: #e2e8f0; font-size: 14px; }
 
+    /* Required marker + invalid state (only after the user interacts / submits) */
+    .req { color: #f87171; margin-left: 2px; }
+    input:user-invalid, select:user-invalid, textarea:user-invalid,
+    form.submitted :invalid { border-color: #f87171; }
+
+    fieldset {
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px;
+      padding: 16px 16px 0;
+      margin: 8px 0 20px;
+    }
+    legend { padding: 0 6px; font-size: 13px; font-weight: 600; color: #cbd5e1; }
+
+    .radio-group { display: flex; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+    .radio-group label { display: flex; align-items: center; gap: 6px; margin: 0; color: #e2e8f0; font-size: 14px; }
+    .radio-group input, input[type="range"], input[type="color"] { width: auto; margin: 0; accent-color: #6366f1; }
+    input[type="range"] { width: 100%; margin-bottom: 16px; padding: 0; }
+    input[type="color"] { height: 38px; padding: 4px; margin-bottom: 16px; }
+    select[multiple] { min-height: 90px; }
+
+    @media (max-width: 480px) { .row { grid-template-columns: 1fr; } }
+
     .actions {
       display: flex;
       gap: 10px;
@@ -172,7 +194,7 @@
     }
 
     .nav-links a {
-      color: #6366f1;
+      color: #a5b4fc;
       text-decoration: none;
       padding: 6px 12px;
       border-radius: 6px;
@@ -184,7 +206,7 @@
 
     .ignored-note {
       font-size: 12px;
-      color: #475569;
+      color: #94a3b8;
       margin-top: -12px;
       margin-bottom: 16px;
     }
@@ -221,8 +243,16 @@
       </div>
     </div>
 
-    <label for="email">Email</label>
-    <input type="email" id="email" name="email" value="jane@example.com" />
+    <label for="email">Email<span class="req" aria-hidden="true">*</span></label>
+    <input type="email" id="email" name="email" value="jane@example.com" required />
+
+    <!-- Required but EMPTY on load: typing makes the form dirty, clearing it makes it
+         clean again, and Save is refused (form stays dirty) until it's filled. -->
+    <label for="company">Company<span class="req" aria-hidden="true">*</span></label>
+    <input type="text" id="company" name="company" value="" required placeholder="Required — empty on load" />
+
+    <label for="phone">Phone (optional, empty)</label>
+    <input type="tel" id="phone" name="phone" value="" placeholder="+1 555 0100" />
 
     <label for="role">Role</label>
     <select id="role" name="role">
@@ -239,6 +269,50 @@
       <label for="newsletter">Subscribe to newsletter</label>
     </div>
 
+    <!-- Every other field type form-guard tracks -->
+    <fieldset>
+      <legend>More field types</legend>
+
+      <div class="row">
+        <div>
+          <label for="age">Age (number)</label>
+          <input type="number" id="age" name="age" min="13" max="120" value="" />
+        </div>
+        <div>
+          <label for="start">Start date (date)</label>
+          <input type="date" id="start" name="start" value="" />
+        </div>
+      </div>
+
+      <label>Plan (radio, required, none selected)<span class="req" aria-hidden="true">*</span></label>
+      <div class="radio-group" role="radiogroup" aria-label="Plan">
+        <label><input type="radio" name="plan" value="free" required /> Free</label>
+        <label><input type="radio" name="plan" value="pro" /> Pro</label>
+        <label><input type="radio" name="plan" value="team" /> Team</label>
+      </div>
+
+      <label for="volume">Notification volume (range)</label>
+      <input type="range" id="volume" name="volume" min="0" max="100" value="50" />
+
+      <div class="row">
+        <div>
+          <label for="accent">Accent colour (color)</label>
+          <input type="color" id="accent" name="accent" value="#6366f1" />
+        </div>
+        <div>
+          <label for="avatar">Avatar (file)</label>
+          <input type="file" id="avatar" name="avatar" accept="image/*" />
+        </div>
+      </div>
+
+      <label for="skills">Skills (multi-select — Ctrl/Cmd-click)</label>
+      <select id="skills" name="skills" multiple>
+        <option value="design" selected>Design</option>
+        <option value="frontend">Frontend</option>
+        <option value="backend">Backend</option>
+      </select>
+    </fieldset>
+
     <!-- This field is ignored by form-guard -->
     <label for="search-filter">Search Filter (ignored)</label>
     <input
@@ -252,12 +326,13 @@
 
     <div class="actions">
       <button type="submit" class="btn-save" id="btn-save">Save Changes</button>
-      <button type="button" class="btn-reset" id="btn-reset">Reset</button>
+      <button type="reset" class="btn-reset" id="btn-reset">Discard changes</button>
     </div>
   </form>
 
   <div class="nav-links">
     <a href="/other-page" id="nav-internal">Internal Link</a>
+    <a href="#profile-form" id="nav-anchor">In-page anchor (no guard)</a>
     <a href="https://github.com" id="nav-external" target="_blank">External (no guard)</a>
   </div>
 </div>
@@ -288,18 +363,42 @@
     },
   });
 
-  // Submit = save → reset the guard
+  // Submit = save → reset the guard.
+  // The form uses `novalidate`, so submit fires even when a required field is
+  // empty. form-guard only resets on a VALID submit, so the form stays dirty
+  // here and the user is still warned before leaving.
   document.getElementById('profile-form').addEventListener('submit', (e) => {
     e.preventDefault();
+    const form = e.target;
+    if (!form.checkValidity()) {
+      form.classList.add('submitted');
+      form.reportValidity(); // show the browser's messages
+      document.getElementById('status-text').textContent = 'Fix the highlighted fields: changes not saved';
+      return;
+    }
     // Simulate save…
+    form.classList.remove('submitted');
+    commitDefaults(form); // so "Discard changes" goes back to the saved values
     guard.reset();
     alert('Saved!');
   });
 
-  // Manual reset button
-  document.getElementById('btn-reset').addEventListener('click', () => {
-    guard.reset();
+  document.getElementById('profile-form').addEventListener('reset', (e) => {
+    e.target.classList.remove('submitted');
   });
+
+  // A native form reset restores the values the page loaded with. After an
+  // AJAX save, make the saved values the new defaults.
+  function commitDefaults(form) {
+    for (const el of form.elements) {
+      if (el.type === 'checkbox' || el.type === 'radio') el.defaultChecked = el.checked;
+      else if (el.tagName === 'SELECT') for (const o of el.options) o.defaultSelected = o.selected;
+      else if ('defaultValue' in el) el.defaultValue = el.value;
+    }
+  }
+
+  // "Discard changes" is a native <button type="reset">: the browser restores
+  // the original values and form-guard returns to clean on its own.
 </script>
 </body>
 </html>

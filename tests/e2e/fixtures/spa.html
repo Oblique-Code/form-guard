@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>SPA fixture</title></head>
+<body>
+  <!-- A minimal client-side router: intercepts [data-route] clicks (bubble phase,
+       like React Router / Next <Link>) and handles popstate. -->
+  <nav>
+    <a href="?view=1" data-route id="to-1">View 1</a>
+    <a href="?view=2" data-route id="to-2">View 2</a>
+  </nav>
+  <p id="view"></p>
+  <form id="f"><input id="name" name="name" value=""></form>
+
+  <script src="/dist/index.iife.js"></script>
+  <script>
+    window.__booted = (window.__booted || 0) + 1; // stays 1 unless the page reloads
+    window.__routerClicks = 0;
+    const render = () => {
+      document.getElementById('view').textContent = 'view ' + (new URLSearchParams(location.search).get('view') || '1');
+    };
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('a[data-route]');
+      if (!a || e.defaultPrevented) return;
+      e.preventDefault();
+      window.__routerClicks++;
+      history.pushState(null, '', a.getAttribute('href'));
+      render();
+    });
+    window.addEventListener('popstate', render);
+    render();
+    window.guard = FormGuard.createFormGuard('#f', { modal: true });
+  </script>
+</body>
+</html>

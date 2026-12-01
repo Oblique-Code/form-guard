@@ -1,0 +1,48 @@
+name: Release
+
+# Runs when a version tag (v1.2.3) is pushed — i.e. after `npm version <type>` + `git push --follow-tags`.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run release:zip
+
+      - name: Extract release notes from CHANGELOG
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" {found=1; next}
+            found && (/^## \[/ || /^\[.*\]: /) {exit}
+            found {print}
+          ' CHANGELOG.md > release-notes.md
+          test -s release-notes.md || { echo "No CHANGELOG entry for $VERSION"; exit 1; }
+
+      - name: Create GitHub release with ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            releases/form-guard-${GITHUB_REF_NAME}.zip \
+            releases/form-guard-${GITHUB_REF_NAME}.zip.sha256 \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file release-notes.md
+
+      # Uncomment once an NPM_TOKEN secret is configured:
+      # - run: npm publish --access public --provenance
+      #   env:
+      #     NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

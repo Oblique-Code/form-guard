@@ -48,15 +48,20 @@ const guard = createFormGuard('#profile-form');
 ### React
 
 ```jsx
+import { useRef, useState } from 'react';
 import { useFormGuard } from '@oblique-code/form-guard/react';
 
 function ProfileForm() {
   const formRef = useRef(null);
-  const { guard, isDirty, reset } = useFormGuard(formRef, { modal: true });
+  const [dirty, setDirty] = useState(false);
+  const { reset } = useFormGuard(formRef, {
+    onDirty: () => setDirty(true),
+    onClean: () => setDirty(false),
+  });
 
   return (
     <form ref={formRef} onSubmit={() => reset()}>
-      {isDirty() && <p>Unsaved changes!</p>}
+      {dirty && <p>Unsaved changes!</p>}
       <input name="name" defaultValue="Jane" />
       <button type="submit">Save</button>
     </form>
@@ -127,7 +132,7 @@ const guard = createFormGuard(document.getElementById('my-form'));
 | `message` | `string` | `'You have unsaved changes…'` | Native browser confirm message (when `modal: false`) |
 | `modal` | `boolean` | `true` | Use built-in accessible modal |
 | `detectFiles` | `boolean` | `true` | Track `<input type="file">` changes |
-| `detectContentEditable` | `boolean` | `false` | Track `[contenteditable]` elements |
+| `detectContentEditable` | `boolean` | `false` | Track `[contenteditable]` elements (`""`, `"true"`, `"plaintext-only"`) |
 | `detectDisabledFields` | `boolean` | `false` | Track disabled fields |
 | `ignoreHiddenFields` | `boolean` | `false` | Skip hidden (`type="hidden"` / `display:none`) fields |
 | `observeMutations` | `boolean` | `true` | Watch for dynamically added/removed fields |
@@ -211,7 +216,8 @@ export default function EditPage() {
   useFormGuard(formRef, { modal: true });
 
   return <form ref={formRef}>...</form>;
-  // beforeunload and internal link clicks are handled automatically.
+  // beforeunload and <Link> clicks are handled automatically: after the user
+  // confirms, the click is replayed so Next.js still navigates client-side.
   // For programmatic router.push, call guard.current.confirmLeave() first.
 }
 ```
@@ -229,10 +235,16 @@ export default function EditPage() {
   const { guard } = useFormGuard(formRef, { modal: true });
 
   useEffect(() => {
-    const handler = async (url) => {
-      const ok = await guard.current?.confirmLeave();
-      if (!ok) router.events.emit('routeChangeError');
-      return ok;
+    let bypass = false;
+    // routeChangeStart can only cancel synchronously (by throwing), so abort
+    // first, ask the user, then re-navigate if they confirm.
+    const handler = (url) => {
+      if (bypass || !guard.current?.isDirty()) return;
+      guard.current.confirmLeave().then(ok => {
+        if (ok) { bypass = true; router.push(url); }
+      });
+      router.events.emit('routeChangeError');
+      throw 'Navigation cancelled by form-guard';
     };
     router.events.on('routeChangeStart', handler);
     return () => router.events.off('routeChangeStart', handler);
@@ -245,14 +257,15 @@ export default function EditPage() {
 ### Vue Router
 
 ```js
+import { ref } from 'vue';
+import { onBeforeRouteLeave } from 'vue-router';
 import { useFormGuard } from '@oblique-code/form-guard/vue';
-import { useRouter } from 'vue-router';
 
 const formRef = ref(null);
 const { guard } = useFormGuard(formRef, { modal: true });
-const router = useRouter();
 
-router.beforeEach(() => guard.value?.confirmLeave() ?? true);
+// Scoped to this component — removed automatically on unmount
+onBeforeRouteLeave(() => guard.value?.confirmLeave() ?? true);
 ```
 
 ### Laravel Blade / WordPress / Plain HTML
@@ -270,6 +283,38 @@ router.beforeEach(() => guard.value?.confirmLeave() ?? true);
 
 ---
 
+## React & Vue Adapters: What to Know
+
+The adapters are thin wrappers: they create a `FormGuard` when the component mounts and `destroy()` it on unmount. Everything else (dirty tracking, prompts, link and back-button handling) is the core library.
+
+| | React `useFormGuard` | Vue `useFormGuard` |
+|---|---|---|
+| Target | `ref`, CSS selector, or element | template `ref`, CSS selector, or element |
+| Dirty state for rendering | `isDirty()` is a **plain function**, so reading it in JSX does **not** re-render. Mirror it with `onDirty` / `onClean` + `useState` (see Quick Start) | `isDirty` is a **reactive `ref`**, so use it directly in templates |
+| `guard` | `guardRef.current` (`null` before mount / after unmount) | `guard.value` (`null` before mount / after unmount) |
+| Cleanup | automatic on unmount | automatic on unmount |
+| SSR (Next.js, Nuxt) | safe: nothing touches the DOM until mount | safe: nothing touches the DOM until mount |
+
+**Current limitations (planned for v1.1, see [ROADMAP](docs/ROADMAP.md)):**
+
+- **Bound once, on mount.** The target and options are read when the component mounts. If the `<form>` renders conditionally *after* mount, or the ref later points at a different element, the hook won't follow. Render the form together with the component that calls the hook, or give it a `key` to remount.
+- **Options are captured at mount.** Callbacks like `onDirty` must not depend on changing state (state setters are fine).
+- **No router helpers yet.** Wire your router's leave guard to `confirmLeave()` yourself (Next.js, Vue Router examples above). DOM link clicks are handled automatically, and the click is replayed after confirmation so client-side routing still works.
+- **Back/forward in SPAs.** The browser can't cancel `popstate` before your router reacts, so the router may render the next route while the prompt is open. Use the router's own guard (`onBeforeRouteLeave`, React Router's `useBlocker`) together with `confirmLeave()` for reliable blocking.
+- **`withFormGuard` HOC** exists for class components. Prefer the hook; the HOC is planned for removal in 2.0.
+
+**How they're tested:**
+
+| Layer | What runs | Covers |
+|---|---|---|
+| Unit (Vitest + jsdom) | React 18 and Vue 3 adapters directly, plus `examples/react-example.jsx` rendered as shipped | mount/unmount cleanup, ref and selector targets, HOC props, Vue reactive `isDirty` / `setDirty` / `reset`, the example's banner + validation flow |
+| Browser (Playwright: Chromium, Firefox, WebKit) | the core bundle in real pages, including a minimal client-side router fixture | link replay without reload, back/forward, native dialogs, focus, accessibility |
+| **Not yet tested** | the adapters inside a real browser with **Next.js, React Router, Vue Router or Nuxt**; React 19; Vue example rendered (only compile-checked) | see [docs/TESTING.md](docs/TESTING.md#not-covered-yet-planned) |
+
+If you hit a framework-specific problem, please open an issue with your framework, router and their versions.
+
+---
+
 ## Ignore Fields
 
 Exclude any field (or container of fields) from dirty tracking:
@@ -284,6 +329,47 @@ Exclude any field (or container of fields) from dirty tracking:
   <select name="sort-order">...</select>
 </div>
 ```
+
+---
+
+## What Gets Intercepted
+
+| Navigation | Behaviour while dirty |
+|---|---|
+| Refresh, tab close, typing a new URL, external links | Browser's native "Leave site?" dialog |
+| Same-origin link click | Modal (or `window.confirm`). On **Leave**, the click is replayed so your router navigates normally |
+| Back / forward within the page's history | Prompt; on **Leave** it continues to where the user was going |
+| Ctrl/Cmd/Shift-click, middle-click, `target="_blank"`, `download`, `#anchors`, `mailto:` / `tel:` | Never intercepted |
+| Anything while the form is **clean** | Never intercepted |
+
+Once the user chooses **Leave**, the guard stays quiet (no second dialog) until they edit again. Several guards on one page show a single prompt.
+
+> **SPAs:** browser back/forward can't be cancelled before your router reacts. Use your router's leave guard (e.g. Vue's `onBeforeRouteLeave`) together with `confirmLeave()`, as shown above.
+
+---
+
+## Saving & Resetting
+
+```js
+// After an AJAX save: current values become the new "clean" baseline
+await api.save(data);
+guard.reset();
+```
+
+**Submitting the form resets the guard automatically, but only when the form is valid.** With `novalidate` or JS validation, `submit` still fires when a `required` field is empty or a value is invalid (`type="email"`, `pattern`, `min`…). In that case the guard stays dirty and the user is still warned before leaving. Validity is read silently (no `invalid` events), so your own error UI isn't triggered.
+
+```js
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!form.checkValidity()) return form.reportValidity(); // guard stays dirty
+  await save();
+  guard.reset();
+});
+```
+
+A required field that **starts empty** is tracked like any other: typing makes the form dirty, and clearing it again makes it clean.
+
+A native `<button type="reset">` (or `form.reset()`) is detected: the guard returns to clean once the browser restores the values. Note that a native reset restores the values **in the HTML**. After an AJAX save, update `defaultValue` / `defaultChecked` / `defaultSelected` if "reset" should go back to the saved data. See `examples/vanilla.html`.
 
 ---
 
@@ -326,13 +412,22 @@ The modal uses CSS custom properties. Override them in your stylesheet:
 }
 ```
 
-Or import the standalone CSS file for full control:
+The modal injects its own CSS the first time it opens, so nothing needs importing. To ship it as a static file instead (for a CSP without nonces, or to keep everything in your CSS bundle), import the minified stylesheet:
 
 ```js
-import '@oblique-code/form-guard/src/styles.css';
+import '@oblique-code/form-guard/styles.css';   // → dist/styles.css
 ```
 
-Then disable auto-injection with a custom build, or leave it as-is (styles are idempotent).
+```html
+<!-- CDN / no build step -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@oblique-code/form-guard/dist/styles.css">
+```
+
+The old path `@oblique-code/form-guard/src/styles.css` (from 1.0.0) still works and points at the same file. The package marks `*.css` as a side effect, so bundlers keep the import.
+
+**Content-Security-Policy:** if your CSP uses `style-src 'nonce-…'`, form-guard copies the nonce from an existing `<script nonce>` or `<style nonce>` on the page onto its injected `<style>`. If your CSP blocks inline styles and there's no nonce on the page, link `dist/styles.css` as shown above. The modal will be fully styled; the browser may still log one blocked-style warning when the modal first tries to inject.
+
+**Accessibility:** the default colours meet WCAG 2.2 AA contrast in light and dark mode, checked by axe-core in CI. If you override `--fg-*` colours, keep text at **4.5:1** or more against its background.
 
 ---
 
@@ -342,11 +437,13 @@ Chrome · Edge · Firefox · Safari · Mobile Safari · Samsung Internet
 
 Requires: `MutationObserver`, `Promise`, `URL` (all widely supported). No polyfills needed for modern browsers.
 
+Automated end-to-end tests run on every change in **Chromium, Firefox and WebKit** (desktop). Mobile browsers are supported but are currently checked by hand only.
+
 ---
 
 ## TypeScript
 
-Full type declarations are included. No `@types/` package needed.
+Full type declarations are included. No `@types/` package needed. They work for ESM (`import`) and CommonJS (`require`), and with every `moduleResolution` setting (`bundler`, `node16`/`nodenext`, legacy `node`). This is checked with [arethetypeswrong](https://arethetypeswrong.github.io) before each release.
 
 ```ts
 import { createFormGuard, FormGuard, FormGuardOptions } from '@oblique-code/form-guard';
@@ -356,12 +453,48 @@ import { createFormGuard, FormGuard, FormGuardOptions } from '@oblique-code/form
 
 ## Bundle Size
 
-| File | Raw | Gzipped |
+Measured with `npm run size`:
+
+| File | Minified | Gzipped |
 |------|-----|---------|
-| `dist/index.esm.js` | ~12 KB | ~5 KB |
-| `dist/index.iife.js` | ~12 KB | ~5 KB |
-| `dist/react.esm.js` | ~13 KB | ~5.5 KB |
-| `dist/vue.esm.js` | ~13 KB | ~5.5 KB |
+| `dist/index.esm.js` | 15.2 KB | 5.3 KB |
+| `dist/index.iife.js` | 15.2 KB | 5.3 KB |
+| `dist/react.esm.js` | 15.7 KB | 5.5 KB |
+| `dist/vue.esm.js` | 15.7 KB | 5.5 KB |
+| `dist/styles.css` (optional) | 3.1 KB | 1.2 KB |
+
+CI fails if any bundle exceeds 6 KB gzipped.
+
+---
+
+## Download (no npm)
+
+Every [GitHub release](https://github.com/oblique-code/form-guard/releases) has a versioned ZIP (`form-guard-vX.Y.Z.zip`) with the built files, types, CSS and examples, plus a `.sha256` checksum. Unzip and include `dist/index.iife.js`.
+
+---
+
+## Documentation
+
+- [CHANGELOG](CHANGELOG.md) — what changed in each version
+- [Testing](docs/TESTING.md) — running and writing tests, coverage, manual QA checklist
+- [Releasing](docs/RELEASING.md) — versioning rules, release steps, the release ZIP
+- [Roadmap](docs/ROADMAP.md) — known issues and planned features
+
+---
+
+## Development
+
+```bash
+npm install
+npm test              # unit tests (Vitest + jsdom)
+npm run test:coverage # with coverage report
+npm run test:e2e      # real-browser tests + axe accessibility audit (Playwright: Chromium, Firefox, WebKit)
+npm run check:package # validate the npm package (publint, arethetypeswrong, install smoke test)
+npm run serve         # try the examples → http://localhost:4173/examples/vanilla.html
+npm run build         # build dist/
+npm run size          # check bundle size budget
+npm run release:zip   # build releases/form-guard-vX.Y.Z.zip
+```
 
 ---
 

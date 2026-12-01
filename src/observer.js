@@ -3,6 +3,8 @@
  * Watches form roots for dynamically added/removed fields using MutationObserver.
  */
 
+import { EDITABLE } from './utils.js';
+
 /** Selectors for field elements we care about. */
 const FIELD_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
@@ -15,7 +17,7 @@ function isRelevantNode(node) {
   if (node.nodeType !== 1) return false; // Element nodes only
   if (FIELD_TAGS.has(/** @type {HTMLElement} */ (node).tagName)) return true;
   if (/** @type {HTMLElement} */ (node).querySelector) {
-    return !!node.querySelector('input, textarea, select, [contenteditable="true"]');
+    return !!node.querySelector(`input, textarea, select, ${EDITABLE}`);
   }
   return false;
 }

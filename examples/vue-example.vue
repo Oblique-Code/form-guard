@@ -5,7 +5,7 @@
 <script setup>
 import { ref }          from 'vue';
 import { useFormGuard } from '@oblique-code/form-guard/vue';
-import { useRouter }    from 'vue-router'; // optional — for SPA router integration
+import { onBeforeRouteLeave } from 'vue-router'; // optional — for SPA router integration
 
 // ─── Option A: Pass a template ref ────────────────────────────────────────
 const formRef = ref(null);
@@ -27,20 +27,22 @@ const { guard, isDirty, reset, setDirty } = useFormGuard(formRef, {
 // const { isDirty, reset } = useFormGuard('#my-form', { modal: true });
 
 // ─── Vue Router integration ───────────────────────────────────────────────
-const router = useRouter();
-
-router.beforeEach(async () => {
-  // confirmLeave() returns true if clean or user confirmed — allows navigation
-  // returns false if user chose to stay — cancels navigation
-  return guard.value?.confirmLeave() ?? true;
-});
+// Scoped to this component and removed on unmount (unlike router.beforeEach).
+// confirmLeave() → true if clean or the user confirmed, false if they stayed.
+onBeforeRouteLeave(() => guard.value?.confirmLeave() ?? true);
 
 // ─── Rich editor (TinyMCE, Quill, etc.) ──────────────────────────────────
 function onEditorChange() {
   setDirty(true); // manually flag dirty
 }
 
-async function handleSubmit() {
+async function handleSubmit(e) {
+  // novalidate: submit fires even with an empty required field. Validate
+  // yourself — form-guard also won't treat an invalid submit as a save.
+  if (!e.target.checkValidity()) {
+    e.target.reportValidity();
+    return;
+  }
   // ... your save API call ...
   reset(); // mark clean after save
 }
@@ -62,9 +64,26 @@ async function handleSubmit() {
       </div>
 
       <div>
-        <label for="email">Email</label>
-        <input id="email" name="email" type="email" value="jane@example.com" />
+        <label for="email">Email *</label>
+        <input id="email" name="email" type="email" value="jane@example.com" required />
       </div>
+
+      <!-- Required but empty on load — dirty while typed in, clean when cleared -->
+      <div>
+        <label for="company">Company *</label>
+        <input id="company" name="company" type="text" value="" required />
+      </div>
+
+      <div>
+        <label for="start">Start date</label>
+        <input id="start" name="start" type="date" value="" />
+      </div>
+
+      <fieldset>
+        <legend>Plan *</legend>
+        <label><input type="radio" name="plan" value="free" required /> Free</label>
+        <label><input type="radio" name="plan" value="pro" /> Pro</label>
+      </fieldset>
 
       <div>
         <label for="role">Role</label>
@@ -75,10 +94,11 @@ async function handleSubmit() {
         </select>
       </div>
 
-      <!-- Rich editor stub — call onEditorChange when editor content changes -->
+      <!-- Rich editor stub — its content lives outside native fields, so it is
+           ignored and flagged manually via onEditorChange -->
       <div>
         <label for="bio">Bio</label>
-        <textarea id="bio" name="bio" @input="onEditorChange">Product designer.</textarea>
+        <div id="bio" contenteditable="true" data-form-guard-ignore @input="onEditorChange">Product designer.</div>
       </div>
 
       <!-- Ignored field -->
@@ -90,7 +110,8 @@ async function handleSubmit() {
 
       <div class="actions">
         <button type="submit">Save Changes</button>
-        <button type="button" @click="reset">Reset</button>
+        <!-- Native reset restores the original values; form-guard notices -->
+        <button type="reset">Discard changes</button>
       </div>
     </form>
   </div>

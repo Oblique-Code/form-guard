@@ -127,12 +127,15 @@ export declare class FormGuard {
    * Returns true if the user confirms (or form is clean), false otherwise.
    * Use this for SPA router integration.
    *
-   * @example
-   * // Next.js App Router
-   * router.beforeEach(async () => guard.confirmLeave());
+   * Resolves true immediately while the guard is disabled. Concurrent calls
+   * share one prompt.
    *
-   * // Vue Router
-   * router.beforeEach(() => guard.confirmLeave());
+   * @example
+   * // Programmatic navigation (e.g. Next.js App Router)
+   * if (await guard.confirmLeave()) router.push('/dashboard');
+   *
+   * // Vue Router (inside the component)
+   * onBeforeRouteLeave(() => guard.confirmLeave());
    */
   confirmLeave(): Promise<boolean>;
 

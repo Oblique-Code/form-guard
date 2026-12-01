@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>CSP fixture</title></head>
+<body>
+  <!-- Served with: script-src 'nonce-e2e'; style-src 'nonce-e2e' (see scripts/serve.js) -->
+  <form id="f"><input id="name" value=""></form>
+  <a href="/other-page" id="leave">Leave</a>
+
+  <script nonce="e2e" src="/dist/index.iife.js"></script>
+  <script nonce="e2e">
+    FormGuard.createFormGuard('#f');
+  </script>
+</body>
+</html>
