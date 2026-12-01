@@ -7,11 +7,11 @@
 import { generateId, injectStyles } from './utils.js';
 
 /* ─── Inline styles (injected once into <head>) ──────────────────────────── */
-const MODAL_CSS = `
-:root{--fg-overlay-bg:rgba(0,0,0,.45);--fg-dialog-bg:#fff;--fg-dialog-border:rgba(0,0,0,.06);--fg-dialog-shadow:0 2px 4px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.08),0 24px 64px rgba(0,0,0,.12);--fg-title-color:#111827;--fg-desc-color:#6b7280;--fg-radius:14px;--fg-btn-radius:8px;--fg-font:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;--fg-cancel-bg:#f3f4f6;--fg-cancel-color:#374151;--fg-cancel-hover:#e5e7eb;--fg-confirm-bg:#ef4444;--fg-confirm-color:#fff;--fg-confirm-hover:#dc2626;--fg-focus:0 0 0 3px rgba(99,102,241,.45);--fg-dur:220ms;--fg-ease:cubic-bezier(.22,1,.36,1)}
+export const MODAL_CSS = `
+:root{--fg-overlay-bg:rgba(0,0,0,.45);--fg-dialog-bg:#fff;--fg-dialog-border:rgba(0,0,0,.06);--fg-dialog-shadow:0 2px 4px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.08),0 24px 64px rgba(0,0,0,.12);--fg-title-color:#111827;--fg-desc-color:#6b7280;--fg-radius:14px;--fg-btn-radius:8px;--fg-font:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;--fg-cancel-bg:#f3f4f6;--fg-cancel-color:#374151;--fg-cancel-hover:#e5e7eb;--fg-confirm-bg:#dc2626;--fg-confirm-color:#fff;--fg-confirm-hover:#b91c1c;--fg-focus:0 0 0 3px rgba(99,102,241,.45);--fg-dur:220ms;--fg-ease:cubic-bezier(.22,1,.36,1)}
 @media(prefers-color-scheme:dark){:root{--fg-overlay-bg:rgba(0,0,0,.65);--fg-dialog-bg:#1c1f26;--fg-dialog-border:rgba(255,255,255,.08);--fg-dialog-shadow:0 2px 4px rgba(0,0,0,.2),0 8px 24px rgba(0,0,0,.3),0 24px 64px rgba(0,0,0,.5);--fg-title-color:#f9fafb;--fg-desc-color:#9ca3af;--fg-cancel-bg:#2d3240;--fg-cancel-color:#e5e7eb;--fg-cancel-hover:#374151}}
-.fg-wrap{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;opacity:0;visibility:hidden;transition:opacity var(--fg-dur) ease,visibility var(--fg-dur) ease}
-.fg-wrap.fg-show{opacity:1;visibility:visible}
+.fg-wrap{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;opacity:0;visibility:hidden;transition:opacity var(--fg-dur) ease,visibility 0s linear var(--fg-dur)}
+.fg-wrap.fg-show{opacity:1;visibility:visible;transition:opacity var(--fg-dur) ease,visibility 0s}
 .fg-ov{position:absolute;inset:0;background:var(--fg-overlay-bg);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 .fg-dlg{position:relative;background:var(--fg-dialog-bg);border:1px solid var(--fg-dialog-border);border-radius:var(--fg-radius);box-shadow:var(--fg-dialog-shadow);padding:28px 28px 24px;width:100%;max-width:420px;font-family:var(--fg-font);transform:translateY(16px) scale(.96);transition:transform var(--fg-dur) var(--fg-ease);outline:none}
 .fg-wrap.fg-show .fg-dlg{transform:translateY(0) scale(1)}
@@ -32,13 +32,18 @@ const MODAL_CSS = `
 /** Warning icon SVG (inline, no external resource) */
 const WARNING_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
 
+/** The modal currently on screen (only one is ever shown). */
+let _current = null; // { wrap: HTMLElement, promise: Promise<boolean> }
+
 /**
  * Show an accessible confirmation modal.
+ * If one is already open, returns its promise instead of stacking a second.
  *
  * @param {ModalOptions} opts
  * @returns {Promise<boolean>} Resolves true if user confirmed leave.
  */
 export function createModal(opts = {}) {
+  if (_current && _current.wrap.isConnected) return _current.promise;
   const {
     title       = 'Unsaved Changes',
     description = 'You have unsaved changes. Are you sure you want to leave?',
@@ -50,12 +55,13 @@ export function createModal(opts = {}) {
 
   injectStyles(MODAL_CSS);
 
-  return new Promise(resolve => {
+  let wrap;
+  const promise = new Promise(resolve => {
     const titleId = generateId();
     const descId  = generateId();
 
     /* ── Build DOM ─────────────────────────────────────────────────────── */
-    const wrap = el('div',  { class: 'fg-wrap',     'data-fg-modal': '' });
+    wrap       = el('div',  { class: 'fg-wrap',     'data-fg-modal': '' });
     const ov   = el('div',  { class: 'fg-ov',       'aria-hidden': 'true' });
     const dlg  = el('div',  { class: 'fg-dlg',      role: 'dialog', 'aria-modal': 'true',
                                'aria-labelledby': titleId, 'aria-describedby': descId, tabindex: '-1' });
@@ -110,22 +116,28 @@ export function createModal(opts = {}) {
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           wrap.classList.add('fg-show');
-          can.focus();
+          can.focus(); // works because visibility flips instantly (see .fg-show)
         });
       });
     }
 
+    let closed = false;
     function close(result) {
+      if (closed) return;
+      closed = true;
+      if (_current && _current.wrap === wrap) _current = null; // a new prompt gets a fresh modal
       wrap.classList.remove('fg-show');
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = origOverflow;
 
       // Wait for the transition before removing from DOM
       const duration = parseFloat(getComputedStyle(wrap).transitionDuration || '0') * 1000 || 220;
+      // Answer immediately (navigation shouldn't wait for the fade), and give
+      // focus back now so it never lands on a disappearing button.
+      prevFocus && prevFocus.focus && prevFocus.focus();
+      resolve(result);
       setTimeout(() => {
         wrap.parentNode && wrap.parentNode.removeChild(wrap);
-        prevFocus && prevFocus.focus && prevFocus.focus();
-        resolve(result);
       }, duration);
     }
 
@@ -135,6 +147,9 @@ export function createModal(opts = {}) {
 
     open();
   });
+
+  _current = { wrap, promise };
+  return promise;
 }
 
 /* ─── Tiny DOM helpers ───────────────────────────────────────────────────── */

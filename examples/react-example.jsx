@@ -10,7 +10,10 @@ import { useFormGuard } from '@oblique-code/form-guard/react';
 // ─── Example: Basic usage with a ref ─────────────────────────────────────
 export function ProfileForm() {
   const formRef = useRef(null);
-  const { guard, isDirty, reset } = useFormGuard(formRef, {
+  // isDirty() is a plain function and won't re-render your component —
+  // mirror the state with onDirty / onClean to show it in the UI.
+  const [dirty, setDirty] = useState(false);
+  const { guard, reset } = useFormGuard(formRef, {
     modal: true,
     modalOptions: {
       title:       'Leave without saving?',
@@ -18,8 +21,8 @@ export function ProfileForm() {
       confirmText: 'Leave',
       cancelText:  'Keep editing',
     },
-    onDirty:  () => console.log('[form-guard] Form is dirty'),
-    onClean:  () => console.log('[form-guard] Form is clean'),
+    onDirty:  () => setDirty(true),
+    onClean:  () => setDirty(false),
     onLeave:  () => console.log('[form-guard] User chose to leave'),
   });
 
@@ -27,6 +30,12 @@ export function ProfileForm() {
 
   function handleSubmit(e) {
     e.preventDefault();
+    // noValidate: submit fires even with an empty required field. Validate
+    // yourself — form-guard also won't treat an invalid submit as a save.
+    if (!e.currentTarget.checkValidity()) {
+      e.currentTarget.reportValidity();
+      return;
+    }
     // ... your save logic here ...
     reset();   // ← mark as clean after a successful save
     setSaved(true);
@@ -35,24 +44,41 @@ export function ProfileForm() {
 
   return (
     <form ref={formRef} onSubmit={handleSubmit} id="profile-form" noValidate>
-      {isDirty() && (
+      {dirty && (
         <div className="unsaved-banner">⚠️ You have unsaved changes</div>
       )}
 
       <label htmlFor="name">Name</label>
       <input id="name" name="name" type="text" defaultValue="Jane Doe" />
 
-      <label htmlFor="email">Email</label>
-      <input id="email" name="email" type="email" defaultValue="jane@example.com" />
+      <label htmlFor="email">Email *</label>
+      <input id="email" name="email" type="email" defaultValue="jane@example.com" required />
 
-      {/* Rich editor — set dirty manually */}
+      {/* Required but empty on load — dirty while typed in, clean when cleared */}
+      <label htmlFor="company">Company *</label>
+      <input id="company" name="company" type="text" defaultValue="" required />
+
+      <label htmlFor="start">Start date</label>
+      <input id="start" name="start" type="date" defaultValue="" />
+
+      <fieldset>
+        <legend>Plan *</legend>
+        <label><input type="radio" name="plan" value="free" required /> Free</label>
+        <label><input type="radio" name="plan" value="pro" /> Pro</label>
+      </fieldset>
+
+      {/* Rich editor (TinyMCE, Quill…) — its value lives outside native fields,
+          so flag it manually. Simulated here with an ignored contenteditable. */}
       <label htmlFor="bio">Bio (rich editor simulation)</label>
-      <textarea
+      <div
         id="bio"
-        name="bio"
-        onChange={() => guard.current?.setDirty(true)}
-        defaultValue="Product designer."
-      />
+        contentEditable
+        suppressContentEditableWarning
+        data-form-guard-ignore
+        onInput={() => guard.current?.setDirty(true)}
+      >
+        Product designer.
+      </div>
 
       {/* This field is excluded from dirty tracking */}
       <input
@@ -66,40 +92,43 @@ export function ProfileForm() {
   );
 }
 
-// ─── Example: Next.js App Router — intercept router.push ─────────────────
-// In a layout or page component:
+// ─── Example: Next.js App Router ──────────────────────────────────────────
+// <Link> clicks and the back button are handled automatically: form-guard
+// shows the prompt, then replays the click so Next.js navigates client-side.
+// Only programmatic router.push() needs an explicit check:
 
 /*
 'use client';
 import { useRouter } from 'next/navigation';
-import { useRef, useEffect } from 'react';
+import { useRef } from 'react';
 import { useFormGuard } from '@oblique-code/form-guard/react';
 
-export function EditPage() {
-  const router   = useRouter();
-  const formRef  = useRef(null);
-  const { guard } = useFormGuard(formRef, { modal: true });
+export default function EditPage() {
+  const router  = useRouter();
+  const formRef = useRef(null);
+  const { guard } = useFormGuard(formRef);
 
-  // Intercept programmatic Next.js router navigation
-  useEffect(() => {
-    const handleRouteChange = async (url) => {
-      const allowed = await guard.current?.confirmLeave();
-      if (allowed) router.push(url);
-    };
+  async function cancel() {
+    if (await guard.current?.confirmLeave()) router.push('/dashboard');
+  }
 
-    // Attach to any navigation trigger in your app...
-    // (Next.js App Router doesn't expose router.events, so you'd wrap
-    //  Link clicks or use the `beforeunload` the guard handles automatically)
-  }, []);
-
-  return <form ref={formRef}>...</form>;
+  return (
+    <form ref={formRef}>
+      ...
+      <button type="button" onClick={cancel}>Cancel</button>
+    </form>
+  );
 }
 */
 
 // ─── Example: Using a CSS selector instead of a ref ───────────────────────
 export function SettingsPage() {
+  const [dirty, setDirty] = useState(false);
   // Pass a selector string — guard resolves it after mount
-  const { isDirty } = useFormGuard('#settings-form', { modal: true });
+  useFormGuard('#settings-form', {
+    onDirty: () => setDirty(true),
+    onClean: () => setDirty(false),
+  });
 
   return (
     <div>
@@ -107,7 +136,7 @@ export function SettingsPage() {
         <input name="apiKey" type="text" defaultValue="sk-..." />
         <button type="submit">Save</button>
       </form>
-      {isDirty() && <p style={{ color: 'orange' }}>Unsaved changes!</p>}
+      {dirty && <p style={{ color: 'orange' }}>Unsaved changes!</p>}
     </div>
   );
 }

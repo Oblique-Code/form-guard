@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Multiple guards fixture</title></head>
+<body>
+  <form id="a"><input id="ia" value=""></form>
+  <form id="b"><input id="ib" value=""></form>
+  <a href="/other-page" id="leave">Leave</a>
+
+  <script src="/dist/index.iife.js"></script>
+  <script>
+    // Recorded in sessionStorage so the test can read it after navigating away.
+    sessionStorage.removeItem('leaves');
+    const record = id => sessionStorage.setItem('leaves', (sessionStorage.getItem('leaves') || '') + id);
+    FormGuard.createFormGuard('#a', { onLeave: () => record('a') });
+    FormGuard.createFormGuard('#b', { onLeave: () => record('b') });
+  </script>
+</body>
+</html>

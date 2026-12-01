@@ -4,6 +4,7 @@
  */
 
 import terser from '@rollup/plugin-terser';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 
 const IS_PROD = process.env.NODE_ENV !== 'development';
 
@@ -92,5 +93,33 @@ const vue = {
   ],
   plugins: IS_PROD ? [TERSER] : [],
 };
+
+/* ─── Extra assets ───────────────────────────────────────────────────────── */
+/**
+ * - dist/styles.css: minified copy of src/styles.css (what users import).
+ * - types/*.d.cts: CommonJS twins of types/*.d.ts, so TypeScript resolves the
+ *   right module kind for `require` (package is "type": "module").
+ */
+function extraAssets() {
+  return {
+    name: 'form-guard-assets',
+    buildStart() { this.addWatchFile('src/styles.css'); },
+    generateBundle() {
+      const css = readFileSync('src/styles.css', 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\s+/g, ' ')
+        .replace(/\s*([{}:;,>])\s*/g, '$1')
+        .replace(/;}/g, '}')
+        .trim();
+      this.emitFile({ type: 'asset', fileName: 'styles.css', source: `${banner}\n${css}\n` });
+
+      for (const f of readdirSync('types').filter(f => f.endsWith('.d.ts'))) {
+        const cts = readFileSync(`types/${f}`, 'utf8').replace(/(['"])\.\/index\.js\1/g, "'./index.cjs'");
+        writeFileSync(`types/${f.replace(/\.d\.ts$/, '.d.cts')}`, cts);
+      }
+    },
+  };
+}
+core.plugins = [...core.plugins, extraAssets()];
 
 export default [core, react, vue];

@@ -1,142 +1,156 @@
 /**
  * @oblique-code/form-guard — router.js
- * Intercepts browser navigation (beforeunload, popstate) and internal link clicks.
- * The `navigate` handler is an async function returning true (allow) or false (block).
+ * One shared navigation interceptor for every FormGuard on the page.
+ *
+ * Global listeners (beforeunload, popstate, link clicks) are attached when the
+ * first guard registers and removed when the last one unregisters, so N guards
+ * never produce N prompts. Interception only happens while at least one guard
+ * needs a prompt (enabled + dirty + the user hasn't already agreed to leave).
+ *
+ * A guard must implement:
+ *   _needsPrompt(): boolean
+ *   _confirmLeave(): Promise<boolean>   // shows the prompt
+ *   _markLeft(): void                   // user agreed to leave via another guard's prompt
  */
 
-/**
- * @typedef {() => Promise<boolean>} NavigateHandler
- */
+/** @type {Set<any>} */
+const guards = new Set();
 
-/**
- * Creates a navigation interceptor.
- * @returns {RouterInterceptor}
- */
-export function createRouter() {
-  /** @type {NavigateHandler|null} */
-  let _handler = null;
-  let _enabled = false;
-  let _popLock = false; // prevent recursive popstate handling
+let popLock     = false; // a popstate prompt is open
+let skipPop     = false; // ignore the popstate caused by our own history.back()
+let bypassClick = false; // ignore the click we re-dispatch after confirmation
+let stayUrl     = null;  // URL where the form became dirty (popstate returns here)
 
-  /* ── beforeunload ──────────────────────────────────────────────────── */
-  function onBeforeUnload(e) {
-    if (!_enabled) return;
-    e.preventDefault();
-    // Modern browsers ignore custom messages, but returnValue triggers the dialog
-    e.returnValue = '';
-    return '';
-  }
-
-  /* ── Link clicks ───────────────────────────────────────────────────── */
-  async function onLinkClick(e) {
-    if (!_enabled || !_handler) return;
-
-    const link = /** @type {HTMLElement} */ (e.target).closest('a[href]');
-    if (!link) return;
-
-    const href = link.getAttribute('href');
-    if (!href) return;
-
-    // Skip: external, hash-only, special protocols, new tabs
-    if (
-      link.getAttribute('target') === '_blank' ||
-      href.startsWith('#') ||
-      href.startsWith('javascript:') || // eslint-disable-line no-script-url
-      href.startsWith('mailto:') ||
-      href.startsWith('tel:') ||
-      href.startsWith('data:') ||
-      isExternal(href)
-    ) return;
-
-    e.preventDefault();
-    const allowed = await _handler();
-    if (allowed) window.location.href = href;
-  }
-
-  /* ── popstate (browser back/forward) ──────────────────────────────── */
-  async function onPopState() {
-    if (!_enabled || !_handler || _popLock) return;
-
-    // We can't cancel popstate after the fact, so save the URL we were at,
-    // push a sentinel entry to re-add a history slot, then ask the user.
-    const currentUrl = window.location.href;
-
-    // Temporarily push back so the user stays visually while we ask
-    history.pushState(null, '', currentUrl);
-
-    _popLock = true;
-    const allowed = await _handler();
-    _popLock = false;
-
-    if (allowed) {
-      // Go back one extra step (the sentinel we just pushed + the original back)
-      history.go(-2);
-    }
-    // If not allowed — the sentinel keeps them on the current page (nothing to do)
-  }
-
-  /* ── Registered listeners (kept for cleanup) ───────────────────────── */
-  let _linkClickRef  = null;
-  let _popStateRef   = null;
-  let _beforeUnloadRef = null;
-
-  return {
-    /**
-     * Set the async confirmation handler.
-     * @param {NavigateHandler} fn
-     */
-    setHandler(fn) {
-      _handler = fn;
-    },
-
-    enable() {
-      if (_enabled) return;
-      _enabled = true;
-
-      _beforeUnloadRef = onBeforeUnload;
-      window.addEventListener('beforeunload', _beforeUnloadRef);
-
-      _linkClickRef = onLinkClick;
-      document.addEventListener('click', _linkClickRef, true);
-
-      _popStateRef = onPopState;
-      window.addEventListener('popstate', _popStateRef);
-    },
-
-    disable() {
-      _enabled = false;
-    },
-
-    destroy() {
-      _enabled = false;
-
-      if (_beforeUnloadRef) {
-        window.removeEventListener('beforeunload', _beforeUnloadRef);
-        _beforeUnloadRef = null;
-      }
-      if (_linkClickRef) {
-        document.removeEventListener('click', _linkClickRef, true);
-        _linkClickRef = null;
-      }
-      if (_popStateRef) {
-        window.removeEventListener('popstate', _popStateRef);
-        _popStateRef = null;
-      }
-    },
-  };
+function dirtyGuards() {
+  return [...guards].filter(g => g._needsPrompt());
 }
 
+/** Prompt once on behalf of every dirty guard. */
+async function confirmAll() {
+  const dirty = dirtyGuards();
+  if (!dirty.length) return true;
+  const ok = await dirty[0]._confirmLeave();
+  if (ok) dirty.slice(1).forEach(g => g._markLeft());
+  return ok;
+}
+
+/* ── beforeunload ────────────────────────────────────────────────────── */
+function onBeforeUnload(e) {
+  if (!dirtyGuards().length) return;
+  e.preventDefault();
+  // Modern browsers ignore custom text, but returnValue triggers the dialog.
+  e.returnValue = '';
+  return '';
+}
+
+/* ── Link clicks ─────────────────────────────────────────────────────── */
 /**
- * Returns true if `href` points to a different origin.
- * @param {string} href
- * @returns {boolean}
+ * Would following this link leave the current page for another same-origin page?
+ * External links are left to beforeunload; new tabs, downloads, special
+ * protocols and in-page anchors never leave the page.
+ * @param {HTMLAnchorElement} link
  */
-function isExternal(href) {
-  if (typeof window === 'undefined') return false;
-  try {
-    const url = new URL(href, window.location.href);
-    return url.origin !== window.location.origin;
-  } catch {
-    return false;
+function leavesPage(link) {
+  const target = link.getAttribute('target');
+  if (target && target !== '_self') return false;
+  if (link.hasAttribute('download')) return false;
+
+  const href = link.getAttribute('href');
+  if (!href || href.startsWith('#')) return false;
+
+  let url;
+  try { url = new URL(href, window.location.href); } catch { return false; }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== window.location.protocol) return false;
+  if (url.origin !== window.location.origin) return false;
+
+  const here = window.location;
+  if (url.hash && url.pathname === here.pathname && url.search === here.search) return false;
+  return true;
+}
+
+async function onLinkClick(e) {
+  if (bypassClick || e.defaultPrevented) return;
+  // Let the browser handle new-tab / new-window / download gestures.
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (!(e.target instanceof Element)) return;
+
+  const link = e.target.closest('a[href]');
+  if (!link || !leavesPage(link)) return;
+  if (!dirtyGuards().length) return;
+
+  // Stop SPA routers (Next.js <Link>, React Router…) from navigating meanwhile.
+  e.preventDefault();
+  e.stopPropagation();
+
+  if (!(await confirmAll())) return;
+
+  // Replay the click so the app's router (or the browser) navigates as it
+  // normally would — client-side routing keeps working.
+  if (link.isConnected) {
+    bypassClick = true;
+    try { link.click(); } finally { bypassClick = false; }
+  } else {
+    window.location.assign(link.href);
   }
+}
+
+/* ── popstate (back / forward within the same document) ─────────────── */
+async function onPopState() {
+  if (skipPop) { skipPop = false; return; }
+  if (popLock || !dirtyGuards().length) return;
+  // Clicking an in-page #anchor (or going back over one) also fires popstate,
+  // but the user never leaves the page.
+  if (stayUrl && onlyHashChanged(stayUrl, window.location.href)) return;
+
+  // The URL has already changed and popstate can't be cancelled, so put the
+  // user back on the page with the form, then ask.
+  history.pushState(null, '', stayUrl || window.location.href);
+
+  popLock = true;
+  let ok;
+  try { ok = await confirmAll(); } finally { popLock = false; }
+
+  if (ok) {
+    // Undo our pushState: one step back lands where the user was heading.
+    skipPop = true;
+    history.back();
+  }
+}
+
+/** Same page (path + query), different #fragment. */
+function onlyHashChanged(a, b) {
+  const u = new URL(a), v = new URL(b);
+  return u.origin === v.origin && u.pathname === v.pathname && u.search === v.search && u.hash !== v.hash;
+}
+
+/* ── Registration ────────────────────────────────────────────────────── */
+function attach() {
+  window.addEventListener('beforeunload', onBeforeUnload);
+  window.addEventListener('popstate', onPopState);
+  document.addEventListener('click', onLinkClick, true);
+}
+
+function detach() {
+  window.removeEventListener('beforeunload', onBeforeUnload);
+  window.removeEventListener('popstate', onPopState);
+  document.removeEventListener('click', onLinkClick, true);
+  popLock = skipPop = bypassClick = false;
+  stayUrl = null;
+}
+
+/** Start intercepting navigation on behalf of `guard`. */
+export function registerGuard(guard) {
+  if (guards.has(guard)) return;
+  guards.add(guard);
+  if (guards.size === 1) attach();
+}
+
+/** Stop intercepting for `guard`; listeners are removed with the last guard. */
+export function unregisterGuard(guard) {
+  if (guards.delete(guard) && guards.size === 0) detach();
+}
+
+/** Remember the URL the user is editing on (called when a guard turns dirty). */
+export function noteDirty() {
+  if (typeof window !== 'undefined') stayUrl = window.location.href;
 }

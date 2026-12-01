@@ -4,10 +4,10 @@
  */
 
 import { EventEmitter }               from './events.js';
-import { getFields }                  from './utils.js';
-import { takeSnapshot, compareToSnapshot } from './snapshot.js';
+import { getFields, getFieldValue }   from './utils.js';
+import { compareToSnapshot }          from './snapshot.js';
 import { createObserver }             from './observer.js';
-import { createRouter }               from './router.js';
+import { registerGuard, unregisterGuard, noteDirty } from './router.js';
 import { createModal }                from './modal.js';
 
 /* ─── Default Options ────────────────────────────────────────────────────── */
@@ -62,6 +62,20 @@ function resolveTargets(target) {
   return els;
 }
 
+/**
+ * True when every field in `root` passes HTML constraint validation
+ * (required, pattern, min/max, type=email…). Reads `validity` directly, so
+ * unlike checkValidity() it fires no `invalid` events. Works for non-<form> roots.
+ * @param {HTMLElement} root
+ * @returns {boolean}
+ */
+function isValid(root) {
+  for (const el of root.querySelectorAll('input, select, textarea')) {
+    if (el.willValidate && el.validity && !el.validity.valid) return false;
+  }
+  return true;
+}
+
 /* ─── FormGuard ──────────────────────────────────────────────────────────── */
 export class FormGuard {
   /**
@@ -75,23 +89,25 @@ export class FormGuard {
       modalOptions: { ...DEFAULTS.modalOptions, ...(options.modalOptions || {}) },
     };
 
-    this._emitter       = new EventEmitter();
-    this._forms         = resolveTargets(target);
-    this._fields        = [];
-    this._snapshot      = new Map();
-    this._dirty         = false;
-    this._manualDirty   = false;
-    this._enabled       = false;
+    this._emitter        = new EventEmitter();
+    this._forms          = resolveTargets(target);
+    this._fields         = [];
+    /** @type {Map<HTMLElement, any>} value of each field at the last clean point */
+    this._snapshot       = new Map();
+    this._dirty          = false; // a field differs from the snapshot
+    this._manualDirty    = false; // setDirty(true) was called
+    this._state          = false; // last state emitted as 'dirty'/'clean'
+    this._leaveConfirmed = false; // user agreed to discard; don't prompt again until next edit
+    this._enabled        = false;
+    /** @type {Promise<boolean>|null} */
+    this._pendingLeave   = null;
 
     /** @type {Map<HTMLElement, Function>} */
     this._fieldHandlers  = new Map();
-    /** @type {Map<HTMLElement, Function>} */
-    this._submitHandlers = new Map();
-    /** @type {Array<MutationObserver|{disconnect:Function}>} */
-    this._observers      = [];
-
-    this._router = createRouter();
-    this._router.setHandler(() => this._confirmLeave());
+    /** @type {Map<HTMLElement, {submit: Function, reset: Function}>} */
+    this._formHandlers   = new Map();
+    /** @type {Map<HTMLElement, MutationObserver|{disconnect:Function}>} */
+    this._observers      = new Map();
 
     // Register shorthand callbacks
     const CB_MAP = {
@@ -107,7 +123,7 @@ export class FormGuard {
     this.enable();
   }
 
-  /* ── Internal ─────────────────────────────────────────────────────── */
+  /* ── Internal: fields & snapshot ──────────────────────────────────── */
 
   _collectFields() {
     const all = [];
@@ -115,22 +131,43 @@ export class FormGuard {
     return all;
   }
 
-  _snapshotNow() {
-    this._fields   = this._collectFields();
-    this._snapshot = takeSnapshot(this._fields);
-    this._dirty    = false;
-    this._manualDirty = false;
+  /**
+   * Re-collect fields and reconcile listeners + snapshot with the DOM.
+   * New fields join the snapshot at their current value (they don't make the
+   * form dirty); removed fields leave it. Existing baselines are untouched, so
+   * unsaved changes elsewhere survive.
+   */
+  _refreshFields() {
+    const fields  = this._collectFields();
+    const current = new Set(fields);
+
+    this._fieldHandlers.forEach((handler, el) => {
+      if (current.has(el)) return;
+      el.removeEventListener('input',  handler);
+      el.removeEventListener('change', handler);
+      this._fieldHandlers.delete(el);
+    });
+    for (const el of this._snapshot.keys()) {
+      if (!current.has(el)) this._snapshot.delete(el);
+    }
+    for (const el of fields) {
+      if (!this._snapshot.has(el)) this._snapshot.set(el, getFieldValue(el));
+      if (!this._fieldHandlers.has(el)) {
+        const handler = () => this._onUserEdit();
+        // Use both input + change to cover all field types
+        el.addEventListener('input',  handler);
+        el.addEventListener('change', handler);
+        this._fieldHandlers.set(el, handler);
+      }
+    }
+    this._fields = fields;
   }
 
-  _attachFieldListeners() {
-    for (const el of this._fields) {
-      if (this._fieldHandlers.has(el)) continue; // already attached
-      const handler = () => this._evaluateDirty();
-      // Use both input + change to cover all field types
-      el.addEventListener('input',  handler);
-      el.addEventListener('change', handler);
-      this._fieldHandlers.set(el, handler);
-    }
+  /** Make the current values the new clean baseline. */
+  _resnapshot() {
+    this._snapshot    = new Map();
+    this._manualDirty = false;
+    this._refreshFields();
   }
 
   _detachFieldListeners() {
@@ -141,116 +178,136 @@ export class FormGuard {
     this._fieldHandlers.clear();
   }
 
-  _attachSubmitListeners() {
-    for (const form of this._forms) {
-      if (this._submitHandlers.has(form)) continue;
-      const handler = () => this.reset();
-      form.addEventListener('submit', handler);
-      this._submitHandlers.set(form, handler);
+  /* ── Internal: form-level listeners & observers ───────────────────── */
+
+  _attachForm(form) {
+    if (this._formHandlers.has(form)) return;
+    // Only a valid submit counts as a save. With `novalidate` (or JS-driven
+    // forms) the event fires even when e.g. a required field is still empty.
+    const submit = () => { if (isValid(form)) this.reset(); };
+    // Native reset changes values *after* the event, without input events.
+    const reset  = () => setTimeout(() => this._update(), 0);
+    form.addEventListener('submit', submit);
+    form.addEventListener('reset',  reset);
+    this._formHandlers.set(form, { submit, reset });
+
+    if (this._opts.observeMutations && !this._observers.has(form)) {
+      this._observers.set(form, createObserver(form, () => this._onMutation()));
     }
   }
 
-  _detachSubmitListeners() {
-    this._submitHandlers.forEach((handler, form) => {
-      form.removeEventListener('submit', handler);
-    });
-    this._submitHandlers.clear();
-  }
-
-  _setupObservers() {
-    if (!this._opts.observeMutations) return;
-    for (const form of this._forms) {
-      const obs = createObserver(form, () => this._onMutation());
-      this._observers.push(obs);
+  _detachForm(form) {
+    const h = this._formHandlers.get(form);
+    if (h) {
+      form.removeEventListener('submit', h.submit);
+      form.removeEventListener('reset',  h.reset);
+      this._formHandlers.delete(form);
+    }
+    const obs = this._observers.get(form);
+    if (obs) {
+      obs.disconnect();
+      this._observers.delete(form);
     }
   }
 
-  _teardownObservers() {
-    this._observers.forEach(obs => obs.disconnect());
-    this._observers = [];
+  /* ── Internal: state ──────────────────────────────────────────────── */
+
+  _onUserEdit() {
+    this._leaveConfirmed = false;
+    this._update();
   }
 
   /** Called when MutationObserver detects field changes in the DOM. */
   _onMutation() {
-    const wasDirty = this._dirty || this._manualDirty;
-
-    // Re-wire listeners for any new fields
-    this._detachFieldListeners();
-    this._fields = this._collectFields();
-
-    if (!wasDirty) {
-      // Update snapshot to include newly added fields at their current value
-      this._snapshot = takeSnapshot(this._fields);
-    }
-
-    this._attachFieldListeners();
+    if (!this._enabled) return;
+    this._refreshFields();
+    this._update();
   }
 
-  /** Re-evaluate dirty state and emit events when it changes. */
-  _evaluateDirty() {
-    const prev = this._dirty;
-    this._dirty = this._manualDirty || compareToSnapshot(this._fields, this._snapshot);
-
-    if (this._dirty && !prev) {
+  /** Recompute dirty state and emit 'dirty' / 'clean' on transitions only. */
+  _update() {
+    this._dirty = compareToSnapshot(this._fields, this._snapshot);
+    const curr = this.isDirty();
+    if (curr === this._state) return;
+    this._state = curr;
+    if (curr) {
+      noteDirty();
       this._emitter.emit('dirty');
-    } else if (!this._dirty && prev) {
+    } else {
       this._emitter.emit('clean');
     }
   }
 
+  /** True when navigating away should be confirmed. Used by the router. */
+  _needsPrompt() {
+    return this._enabled && this.isDirty() && !this._leaveConfirmed;
+  }
+
+  /** User agreed to leave via another guard's prompt. */
+  _markLeft() {
+    this._leaveConfirmed = true;
+    this._emitter.emit('leave');
+  }
+
   /**
    * Ask user to confirm leaving. Returns true if navigation should proceed.
+   * Concurrent calls share one prompt.
    * @returns {Promise<boolean>}
    */
-  async _confirmLeave() {
-    if (!this._dirty && !this._manualDirty) return true;
+  _confirmLeave() {
+    if (!this._needsPrompt()) return Promise.resolve(true);
+    if (this._pendingLeave) return this._pendingLeave;
 
-    // Fire beforeLeave — listener can call e.preventDefault() to block
-    let cancelled = false;
-    this._emitter.emit('beforeLeave', {
-      preventDefault() { cancelled = true; },
-    });
-    if (cancelled) return false;
+    this._pendingLeave = (async () => {
+      // Fire beforeLeave — listener can call e.preventDefault() to block
+      let cancelled = false;
+      this._emitter.emit('beforeLeave', {
+        preventDefault() { cancelled = true; },
+      });
+      if (cancelled) return false;
 
-    let confirmed;
-    if (this._opts.modal) {
-      confirmed = await createModal(this._opts.modalOptions);
-    } else {
-      confirmed = window.confirm(this._opts.message);
-    }
+      const confirmed = this._opts.modal
+        ? await createModal(this._opts.modalOptions)
+        : window.confirm(this._opts.message);
 
-    if (confirmed) this._emitter.emit('leave');
-    return confirmed;
+      if (confirmed) this._markLeft();
+      return confirmed;
+    })();
+
+    const clear = () => { this._pendingLeave = null; };
+    this._pendingLeave.then(clear, clear);
+    return this._pendingLeave;
   }
 
   /* ── Public API ───────────────────────────────────────────────────── */
 
   /**
    * Enable the guard (called automatically on construction).
+   * Current field values become the clean baseline.
    * @returns {this}
    */
   enable() {
     if (this._enabled) return this;
     this._enabled = true;
-    this._snapshotNow();
-    this._attachFieldListeners();
-    this._attachSubmitListeners();
-    this._setupObservers();
-    this._router.enable();
+    this._leaveConfirmed = false;
+    this._resnapshot();
+    this._forms.forEach(form => this._attachForm(form));
+    registerGuard(this);
+    this._update();
     return this;
   }
 
   /**
    * Temporarily disable the guard without destroying it.
+   * Removes all listeners and stops prompting.
    * @returns {this}
    */
   disable() {
     if (!this._enabled) return this;
     this._enabled = false;
     this._detachFieldListeners();
-    this._detachSubmitListeners();
-    this._teardownObservers();
-    this._router.disable();
+    [...this._formHandlers.keys()].forEach(form => this._detachForm(form));
+    unregisterGuard(this);
     return this;
   }
 
@@ -260,7 +317,6 @@ export class FormGuard {
    */
   destroy() {
     this.disable();
-    this._router.destroy();
     this._emitter.removeAllListeners();
     this._forms   = [];
     this._fields  = [];
@@ -278,23 +334,14 @@ export class FormGuard {
 
   /**
    * Manually set the dirty state (e.g. for rich text editors).
+   * `false` clears the manual flag and re-evaluates the actual fields.
    * @param {boolean} [value=true]
    * @returns {this}
    */
   setDirty(value = true) {
-    const prev = this.isDirty();
-    this._manualDirty = value;
-
-    if (!value) {
-      // Re-evaluate actual field state
-      this._dirty = compareToSnapshot(this._fields, this._snapshot);
-    } else {
-      this._dirty = true;
-    }
-
-    const curr = this.isDirty();
-    if (curr && !prev) this._emitter.emit('dirty');
-    if (!curr && prev) this._emitter.emit('clean');
+    this._manualDirty = !!value;
+    if (value) this._leaveConfirmed = false;
+    this._update();
     return this;
   }
 
@@ -304,10 +351,9 @@ export class FormGuard {
    * @returns {this}
    */
   reset() {
-    this._manualDirty = false;
-    this._snapshotNow();
-    this._attachFieldListeners(); // ensure any new fields are wired
-    this._emitter.emit('clean');
+    this._leaveConfirmed = false;
+    this._resnapshot();
+    this._update();
     return this;
   }
 
@@ -336,7 +382,8 @@ export class FormGuard {
 
   /**
    * Programmatically trigger the leave confirmation flow.
-   * Useful for SPA router integration.
+   * Useful for SPA router integration. Resolves true when the form is clean,
+   * the guard is disabled, or the user confirms.
    * @returns {Promise<boolean>}
    */
   confirmLeave() {
@@ -345,6 +392,7 @@ export class FormGuard {
 
   /**
    * Dynamically add a form (or selector) to be guarded.
+   * Unsaved changes in already-guarded forms are kept.
    * @param {string|HTMLElement} target
    * @returns {this}
    */
@@ -353,33 +401,26 @@ export class FormGuard {
     if (!newForms.length) return this;
     this._forms.push(...newForms);
     if (this._enabled) {
-      this._detachFieldListeners();
-      this._fields = this._collectFields();
-      this._snapshot = takeSnapshot(this._fields);
-      this._attachFieldListeners();
-      this._attachSubmitListeners();
-      if (this._opts.observeMutations) {
-        for (const form of newForms) {
-          this._observers.push(createObserver(form, () => this._onMutation()));
-        }
-      }
+      newForms.forEach(form => this._attachForm(form));
+      this._refreshFields();
+      this._update();
     }
     return this;
   }
 
   /**
-   * Stop guarding a specific form.
+   * Stop guarding a specific form. Changes made in it no longer count.
    * @param {string|HTMLElement} target
    * @returns {this}
    */
   removeForm(target) {
-    const toRemove = resolveTargets(target);
+    const toRemove = resolveTargets(target).filter(f => this._forms.includes(f));
+    if (!toRemove.length) return this;
     this._forms = this._forms.filter(f => !toRemove.includes(f));
+    toRemove.forEach(form => this._detachForm(form));
     if (this._enabled) {
-      this._detachFieldListeners();
-      this._fields = this._collectFields();
-      this._snapshot = takeSnapshot(this._fields);
-      this._attachFieldListeners();
+      this._refreshFields();
+      this._update();
     }
     return this;
   }

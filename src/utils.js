@@ -26,8 +26,16 @@ export function getFieldValue(el) {
     return el.value;
   }
   if (el instanceof HTMLTextAreaElement) return el.value;
-  if (el.isContentEditable) return el.innerHTML;
+  if (el.isContentEditable || isEditable(el)) return el.innerHTML;
   return el.value != null ? el.value : null;
+}
+
+/** Matches `contenteditable`, `="true"`, `="plaintext-only"` — not `="false"`. */
+export const EDITABLE = '[contenteditable]:not([contenteditable="false"])';
+
+/** @param {Element} el */
+function isEditable(el) {
+  return typeof el.matches === 'function' && el.matches(EDITABLE);
 }
 
 /**
@@ -44,13 +52,27 @@ export function isIgnored(el) {
 let _stylesInjected = false;
 
 /**
+ * Find a CSP nonce already used on the page, so our <style> is allowed under
+ * a strict `style-src 'nonce-…'` policy. Browsers hide the nonce attribute
+ * value, so read the `.nonce` property first.
+ * @returns {string}
+ */
+function findNonce() {
+  const el = document.querySelector('style[nonce], script[nonce], link[nonce]');
+  return el ? (el.nonce || el.getAttribute('nonce') || '') : '';
+}
+
+/**
  * Inject a CSS string into <head> exactly once.
  * @param {string} css
  */
 export function injectStyles(css) {
-  if (_stylesInjected || typeof document === 'undefined') return;
+  if (typeof document === 'undefined') return;
+  if (_stylesInjected && document.querySelector('style[data-form-guard]')) return;
   const style = document.createElement('style');
   style.setAttribute('data-form-guard', '');
+  const nonce = findNonce();
+  if (nonce) style.setAttribute('nonce', nonce);
   style.textContent = css;
   (document.head || document.documentElement).appendChild(style);
   _stylesInjected = true;
@@ -74,7 +96,7 @@ export function generateId() {
  */
 export function getFields(root, opts) {
   const selectors = ['input', 'textarea', 'select'];
-  if (opts.detectContentEditable) selectors.push('[contenteditable="true"]');
+  if (opts.detectContentEditable) selectors.push(EDITABLE);
 
   const fields = Array.from(root.querySelectorAll(selectors.join(',')));
 
@@ -82,12 +104,29 @@ export function getFields(root, opts) {
     if (isIgnored(el)) return false;
     if (!opts.detectFiles && el instanceof HTMLInputElement && el.type === 'file') return false;
     if (!opts.detectDisabledFields && el.disabled) return false;
-    if (opts.ignoreHiddenFields) {
-      if (el instanceof HTMLInputElement && el.type === 'hidden') return false;
-      if (typeof getComputedStyle !== 'undefined' && getComputedStyle(el).display === 'none') return false;
-    }
+    if (opts.ignoreHiddenFields && isHidden(el, root)) return false;
     return true;
   });
+}
+
+/**
+ * True for type="hidden" inputs and fields the user can't see: inside a
+ * [hidden] element, or with display:none / visibility:hidden on the field or
+ * any ancestor up to (and including) `root`.
+ * @param {HTMLElement} el
+ * @param {HTMLElement} root
+ * @returns {boolean}
+ */
+function isHidden(el, root) {
+  if (el instanceof HTMLInputElement && el.type === 'hidden') return true;
+  if (el.closest('[hidden]')) return true;
+  if (typeof getComputedStyle === 'undefined') return false;
+  if (getComputedStyle(el).visibility === 'hidden') return true;
+  for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+    if (getComputedStyle(node).display === 'none') return true;
+    if (node === root) break;
+  }
+  return false;
 }
 
 /**
