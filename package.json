@@ -85,7 +85,7 @@
     "size": "node scripts/size.js",
     "release:zip": "node scripts/release-zip.js",
     "preversion": "npm run build && npm test",
-    "version": "npm run build && npm run size && git add -A CHANGELOG.md",
+    "version": "npm run build && npm run size",
     "prepublishOnly": "npm run build && npm test && npm run check:package",
     "test:e2e": "npm run build && playwright test",
     "test:e2e:ui": "npm run build && playwright test --ui",

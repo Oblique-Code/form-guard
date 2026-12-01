@@ -8,7 +8,9 @@ See [docs/RELEASING.md](docs/RELEASING.md) for how versions are cut.
 
 ## [Unreleased]
 
-Planned as **1.0.1** — no public API changes.
+## [1.0.1] - 2026-12-01
+
+Bug-fix release. No public API removals.
 
 ### Fixed
 - **`beforeunload` no longer prompts when the form is clean.** Previously every page with a guard showed the browser's "Leave site?" dialog on refresh or close.
@@ -73,5 +75,6 @@ Planned as **1.0.1** — no public API changes.
 - React hook (`useFormGuard`, `withFormGuard`) and Vue 3 composable.
 - ESM, CJS and IIFE (CDN) builds; TypeScript declarations.
 
-[Unreleased]: https://github.com/oblique-code/form-guard/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/oblique-code/form-guard/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/oblique-code/form-guard/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/oblique-code/form-guard/releases/tag/v1.0.0

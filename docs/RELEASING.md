@@ -24,14 +24,16 @@ Every PR that users would notice adds a line under `## [Unreleased]` in `CHANGEL
 # 1. Start clean and up to date
 git checkout main && git pull
 
-# 2. In CHANGELOG.md, rename "## [Unreleased]" to "## [1.1.0] - YYYY-MM-DD",
-#    add a fresh empty "## [Unreleased]" above it, and update the compare links at the bottom.
+# 2. In CHANGELOG.md, add "## [1.1.0] - YYYY-MM-DD" under "## [Unreleased]",
+#    moving the unreleased notes into it, and update the compare links at the bottom.
+#    Commit it: npm version refuses to run on a dirty working tree.
+git commit -am "docs: changelog for 1.1.0"
 
 # 3. Bump the version. This runs, in order:
-#      preversion  → npm test
-#      version     → npm run build && npm run size && git add CHANGELOG.md
-#    then commits "1.1.0" and creates tag v1.1.0.
-npm version minor        # or patch / major
+#      preversion  → npm run build && npm test
+#      version     → npm run build && npm run size
+#    then commits "release: v1.1.0" and creates tag v1.1.0.
+npm version minor -m "release: v%s"     # or patch / major
 
 # 4. Push commit + tag. The Release workflow takes over.
 git push --follow-tags
